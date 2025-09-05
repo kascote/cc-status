@@ -31,6 +31,7 @@ final class ClaudeInput {
     this.model,
     this.sessionId,
     this.transcriptPath,
+    this.cost,
   });
 
   factory ClaudeInput.fromJson(Map<String, dynamic> json) => ClaudeInput(
@@ -38,12 +39,14 @@ final class ClaudeInput {
         model: json['model'] != null ? Model.fromJson(json['model'] as Map<String, dynamic>) : null,
         sessionId: json['session_id'] as String?,
         transcriptPath: json['transcript_path'] as String?,
+        cost: json['cost'] != null ? Cost.fromJson(json['cost'] as Map<String, dynamic>) : null,
       );
 
   final Workspace? workspace;
   final Model? model;
   final String? sessionId;
   final String? transcriptPath;
+  final Cost? cost;
 }
 
 final class Workspace {
@@ -64,6 +67,31 @@ final class Model {
       );
 
   final String displayName;
+}
+
+/// Represents cost and duration information
+final class Cost {
+  const Cost({
+    this.totalCostUsd = 0.0,
+    this.totalDurationMs = 0,
+    this.totalApiDurationMs = 0,
+    this.totalLinesAdded = 0,
+    this.totalLinesRemoved = 0,
+  });
+
+  factory Cost.fromJson(Map<String, dynamic> json) => Cost(
+        totalCostUsd: (json['total_cost_usd'] as num?)?.toDouble() ?? 0.0,
+        totalDurationMs: json['total_duration_ms'] as int? ?? 0,
+        totalApiDurationMs: json['total_api_duration_ms'] as int? ?? 0,
+        totalLinesAdded: json['total_lines_added'] as int? ?? 0,
+        totalLinesRemoved: json['total_lines_removed'] as int? ?? 0,
+      );
+
+  final double totalCostUsd;
+  final int totalDurationMs;
+  final int totalApiDurationMs;
+  final int totalLinesAdded;
+  final int totalLinesRemoved;
 }
 
 /// Represents a transcript message usage data
@@ -139,6 +167,19 @@ String _getLogDirectory() {
   // Get the directory where the executable is running
   // This can be modified later if we want to change the log location
   return Directory.current.path;
+}
+
+/// Formats milliseconds duration as hr:min format
+String _formatDuration(int milliseconds) {
+  final duration = Duration(milliseconds: milliseconds);
+  final hours = duration.inHours;
+  final minutes = duration.inMinutes.remainder(60);
+
+  if (hours > 0) {
+    return '${hours}h:${minutes.toString().padLeft(2, '0')}m';
+  } else {
+    return '${minutes}m';
+  }
 }
 
 /// Main status generator class
@@ -327,17 +368,12 @@ final class StatusGenerator {
       }
 
       if (firstTimestamp != null && lastTimestamp != null) {
-        final duration = Duration(milliseconds: lastTimestamp - firstTimestamp);
-        final hours = duration.inHours;
-        final minutes = duration.inMinutes.remainder(60);
-
-        if (hours > 0) {
-          return '${hours}h\u2009${minutes}m'; // Thin space
-        } else if (minutes > 0) {
-          return '${minutes}m';
-        } else {
+        final durationMs = lastTimestamp - firstTimestamp;
+        if (durationMs < 60000) {
+          // Less than 1 minute
           return '<1m';
         }
+        return _formatDuration(durationMs);
       }
     } catch (e) {
       _logger.warning('error getting session duration: $e');
@@ -641,7 +677,17 @@ final class StatusGenerator {
       final duration = _getSessionDuration(input.transcriptPath);
       final durationInfo = duration != null ? ' • ${AnsiColors.lightGray}$duration${AnsiColors.reset}' : '';
 
-      modelDisplay = ' ${AnsiColors.gray}• $pctColor$pct% ${AnsiColors.gray}$abbrev$durationInfo';
+      // Add cost information if available
+      String costInfo = '';
+      if (input.cost != null) {
+        final cost = input.cost!;
+        final costUsd = cost.totalCostUsd.toStringAsFixed(2);
+        final totalDuration = _formatDuration(cost.totalDurationMs);
+        final apiDuration = _formatDuration(cost.totalApiDurationMs);
+        costInfo = ' • ${AnsiColors.lightGray}Cost: \$$costUsd | $totalDuration | $apiDuration${AnsiColors.reset}';
+      }
+
+      modelDisplay = ' ${AnsiColors.gray}• $pctColor$pct% ${AnsiColors.gray}$abbrev$durationInfo$costInfo';
     }
 
     // Handle non-directory cases
