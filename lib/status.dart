@@ -169,17 +169,13 @@ String _getLogDirectory() {
   return Directory.current.path;
 }
 
-/// Formats milliseconds duration as hr:min format
+/// Formats milliseconds duration as h:mm format
 String _formatDuration(int milliseconds) {
   final duration = Duration(milliseconds: milliseconds);
   final hours = duration.inHours;
   final minutes = duration.inMinutes.remainder(60);
 
-  if (hours > 0) {
-    return '${hours}h:${minutes.toString().padLeft(2, '0')}m';
-  } else {
-    return '${minutes}m';
-  }
+  return '$hours:${minutes.toString().padLeft(2, '0')}';
 }
 
 /// Main status generator class
