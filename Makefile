@@ -3,6 +3,9 @@
 lint:
 	dart analyze
 
+format:
+	dart format .
+
 test:
 	dart test
 

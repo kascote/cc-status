@@ -12,19 +12,29 @@
 # The core lints are also what is used by pub.dev for scoring packages.
 
 include: package:lints/recommended.yaml
+formatter:
+  page_width: 120
 
-# Uncomment the following section to specify additional rules.
+analyzer:
+  exclude:
+    - "**/*.g.dart"
 
-# linter:
-#   rules:
-#     - camel_case_types
+  language:
+    # enforce explicit cast from dynamic to a more specific type
+    strict-casts: true
+    # never choose dynamic type when type can't be determined
+    strict-inference: true
+    # never choose dynamic type when type can't be determined omitting the type arguments
+    strict-raw-types: true
 
-# analyzer:
-#   exclude:
-#     - path/to/excluded/files/**
-
-# For more information about the core and recommended set of lints, see
-# https://dart.dev/go/core-lints
-
-# For additional information about configuring this file, see
-# https://dart.dev/guides/language/analysis-options
+linter:
+  rules:
+    # avoid_print: false  # Uncomment to disable the `avoid_print` rule
+    # prefer_single_quotes: true  # Uncomment to enable the `prefer_single_quotes` rule
+    always_put_required_named_parameters_first: true
+    always_use_package_imports: false
+    avoid_annotating_with_dynamic: true
+    avoid_types_on_closure_parameters: true
+    lines_longer_than_80_chars: false
+    public_member_api_docs: false
+    sort_constructors_first: false

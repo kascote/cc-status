@@ -6,6 +6,6 @@ import 'package:cc_status/status.dart';
 
 void main(List<String> arguments) async {
   final statusGenerator = StatusGenerator();
-  final result = await statusGenerator.generateStatusline(arguments);
+  final result = await statusGenerator.generateStatusLine(arguments);
   stdout.write(result);
 }
