@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
+import 'package:logging/logging.dart';
 
 /// ANSI color codes for terminal output
 enum AnsiColors {
@@ -137,11 +138,41 @@ final class CacheEntry<T> {
   bool isExpired(Duration ttl) => DateTime.now().difference(timestamp) > ttl;
 }
 
+/// Gets the directory where logs should be stored
+String _getLogDirectory() {
+  // Get the directory where the executable is running
+  // This can be modified later if we want to change the log location
+  return Directory.current.path;
+}
+
 /// Main status generator class
 final class StatusGenerator {
-  StatusGenerator() : _cache = {};
+  StatusGenerator() : _cache = {}, _logger = Logger('StatusGenerator') {
+    _setupLogging();
+  }
 
   final Map<String, CacheEntry<String>> _cache;
+  final Logger _logger;
+
+  /// Sets up logging configuration
+  void _setupLogging() {
+    Logger.root.level = Level.WARNING; // Only log warnings and errors
+    Logger.root.onRecord.listen((record) {
+      final logDir = _getLogDirectory();
+      final logFile = File('$logDir/cc_status.log');
+      
+      try {
+        final timestamp = record.time.toIso8601String();
+        final level = record.level.name;
+        final message = record.message;
+        final logEntry = '[$timestamp] $level: $message\n';
+        
+        logFile.writeAsStringSync(logEntry, mode: FileMode.append);
+      } catch (_) {
+        // Ignore logging errors to prevent infinite loops
+      }
+    });
+  }
   
   /// Executes a command and returns the trimmed output, or empty string on failure
   Future<String> _exec(String command, {String? workingDirectory}) async {
@@ -391,8 +422,8 @@ final class StatusGenerator {
         ],
         workingDirectory: workingDir ?? Directory.current.path,
       );
-    } catch (_) {
-      // Ignore errors
+    } catch (e) {
+      _logger.warning('Failed to generate session summary for session $sessionId: $e');
     }
 
     return null; // Will show on next refresh if successful
