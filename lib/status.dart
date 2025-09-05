@@ -594,16 +594,15 @@ final class StatusGenerator {
       return '${AnsiColors.cyan}~${AnsiColors.reset}$modelDisplay';
     }
 
-    // Check if git repository
-    final isGitRepo = await _exec('git rev-parse --is-inside-work-tree', workingDirectory: currentDir);
+    // Check if git repository and get git directory
+    final revParseOutput = await _exec('git rev-parse --is-inside-work-tree --git-dir', workingDirectory: currentDir);
+    final revParseLines = revParseOutput.split('\n');
+    final isGitRepo = revParseLines.isNotEmpty ? revParseLines[0] : '';
     if (isGitRepo != 'true') {
       final displayPath = currentDir.replaceFirst(Platform.environment['HOME'] ?? '', '~');
       return '${AnsiColors.cyan}$displayPath${AnsiColors.reset}$modelDisplay';
     }
-
-    // Get git information
-    final branch = await _exec('git branch --show-current', workingDirectory: currentDir);
-    final gitDir = await _exec('git rev-parse --git-dir', workingDirectory: currentDir);
+    final gitDir = revParseLines.length > 1 ? revParseLines[1] : '';
     final repoUrl = await _exec('git remote get-url origin', workingDirectory: currentDir);
     final repoName = repoUrl.isNotEmpty ? repoUrl.split('/').last.replaceAll('.git', '') : '';
 
@@ -619,9 +618,26 @@ final class StatusGenerator {
       displayDir = '${currentDir.replaceFirst(Platform.environment['HOME'] ?? '', '~')} ';
     }
 
-    // Get git status
-    final statusOutput = await _exec('git status --porcelain', workingDirectory: currentDir);
+    // Get git status and branch information
+    final statusBranchOutput = await _exec('git status --porcelain --branch', workingDirectory: currentDir);
     final diffOutput = await _exec('git diff --numstat', workingDirectory: currentDir);
+    
+    // Parse branch from first line and status from remaining lines
+    final statusLines = statusBranchOutput.split('\n');
+    String branch = '';
+    String statusOutput = '';
+    
+    if (statusLines.isNotEmpty && statusLines[0].startsWith('## ')) {
+      // Parse branch from first line: "## branch_name" or "## branch_name...origin/branch_name"
+      final branchLine = statusLines[0].substring(3);
+      branch = branchLine.split('...')[0];
+      // Join remaining lines for status parsing
+      statusOutput = statusLines.skip(1).join('\n');
+    } else {
+      // Fallback if no branch line
+      statusOutput = statusBranchOutput;
+    }
+    
     final gitStatus = _parseGitStatus(statusOutput, diffOutput);
 
     // Build git status string
