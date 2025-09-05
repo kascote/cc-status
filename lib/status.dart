@@ -173,6 +173,28 @@ final class StatusGenerator {
     });
   }
 
+  /// Captures a sample of stdin input for debugging purposes
+  void _captureSample(String stdinContent) {
+    try {
+      final logDir = _getLogDirectory();
+      final sampleFile = File('$logDir/sample_input.json');
+
+      // Only create sample if it doesn't already exist
+      if (!sampleFile.existsSync()) {
+        final timestamp = DateTime.now().toIso8601String();
+        final sampleData = {
+          'timestamp': timestamp,
+          'raw_stdin': stdinContent,
+        };
+
+        sampleFile.writeAsStringSync(jsonEncode(sampleData));
+        stderr.writeln('Sample input captured to: ${sampleFile.path}');
+      }
+    } catch (e) {
+      _logger.warning('Failed to capture sample input: $e');
+    }
+  }
+
   /// Executes a command and returns the trimmed output, or empty string on failure
   Future<String> _exec(String command, {String? workingDirectory}) async {
     try {
@@ -568,14 +590,21 @@ final class StatusGenerator {
   Future<String> generateStatusLine(List<String> args) async {
     final shortMode = args.contains('--short');
     final showPrStatus = !args.contains('--skip-pr-status');
+    final captureSample = args.contains('--capture-sample');
 
     // Read input from stdin
     ClaudeInput input;
+    String stdinContent = '';
     try {
-      final stdinContent = await stdin.transform(utf8.decoder).join();
+      stdinContent = await stdin.transform(utf8.decoder).join();
       input = ClaudeInput.fromJson(jsonDecode(stdinContent) as Map<String, dynamic>);
     } catch (_) {
       input = const ClaudeInput();
+    }
+
+    // Capture sample if requested
+    if (captureSample) {
+      _captureSample(stdinContent);
     }
 
     // Build model display
