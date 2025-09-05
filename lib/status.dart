@@ -236,6 +236,54 @@ final class StatusGenerator {
     }
   }
 
+  /// Performs cleanup of log files and cache files
+  Future<void> _performCleanup() async {
+    try {
+      final logDir = _getLogDirectory();
+      int filesDeleted = 0;
+
+      // Remove cc_status.log
+      final logFile = File('$logDir/cc_status.log');
+      if (logFile.existsSync()) {
+        logFile.deleteSync();
+        filesDeleted++;
+        stderr.writeln('Removed: ${logFile.path}');
+      }
+
+      // Remove sample_input.json
+      final sampleFile = File('$logDir/sample_input.json');
+      if (sampleFile.existsSync()) {
+        sampleFile.deleteSync();
+        filesDeleted++;
+        stderr.writeln('Removed: ${sampleFile.path}');
+      }
+
+      // Remove statusbar session files from git directory
+      final currentDir = Directory.current.path;
+      final revParseOutput = await _exec('git rev-parse --git-dir', workingDirectory: currentDir);
+      if (revParseOutput.isNotEmpty) {
+        final gitDir = revParseOutput.trim();
+        final statusbarDir = Directory('$gitDir/statusbar');
+
+        if (statusbarDir.existsSync()) {
+          final sessionFiles =
+              statusbarDir.listSync().where((file) => file is File && file.path.contains('session')).cast<File>();
+
+          for (final file in sessionFiles) {
+            file.deleteSync();
+            filesDeleted++;
+            stderr.writeln('Removed: ${file.path}');
+          }
+        }
+      }
+
+      stderr.writeln('Cleanup completed. $filesDeleted files removed.');
+    } catch (e) {
+      _logger.warning('Error during cleanup: $e');
+      stderr.writeln('Cleanup failed: $e');
+    }
+  }
+
   /// Executes a command and returns the trimmed output, or empty string on failure
   Future<String> _exec(String command, {String? workingDirectory}) async {
     try {
@@ -627,6 +675,13 @@ final class StatusGenerator {
     final shortMode = args.contains('--short');
     final showPrStatus = !args.contains('--skip-pr-status');
     final captureSample = args.contains('--capture-sample');
+    final cleanup = args.contains('--cleanup');
+
+    // Handle cleanup mode
+    if (cleanup) {
+      await _performCleanup();
+      return '';
+    }
 
     // Read input from stdin
     ClaudeInput input;
