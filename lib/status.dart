@@ -4,6 +4,11 @@ import 'dart:math' as math;
 
 import 'package:logging/logging.dart';
 
+var _homeProjects = {
+  '${Platform.environment['HOME']}/dev/g/': 'Goose',
+  '${Platform.environment['HOME']}/dev/n/': 'Own',
+};
+
 /// ANSI color codes for terminal output
 enum AnsiColors {
   cyan('\x1b[36m'),
@@ -205,7 +210,6 @@ final class StatusGenerator {
         logFile.writeAsStringSync(logEntry, mode: FileMode.append);
       } catch (_) {
         stderr.writeln('Failed to creating log file: ${record.message}');
-        // Ignore logging errors to prevent infinite loops
       }
     });
   }
@@ -704,16 +708,34 @@ final class StatusGenerator {
     final repoUrl = await _exec('git remote get-url origin', workingDirectory: currentDir);
     final repoName = repoUrl.isNotEmpty ? repoUrl.split('/').last.replaceAll('.git', '') : '';
 
-    // Determine display directory
-    final homeProjects = '${Platform.environment['HOME']}/Projects/$repoName';
+    // Determine display directory using _homeProjects map
     String displayDir = '';
+    String? matchedPrefix;
+    String? projectName;
 
-    if (shortMode) {
-      if (currentDir != homeProjects) {
+    // Check if currentDir matches any of the _homeProjects patterns
+    for (final entry in _homeProjects.entries) {
+      if (currentDir.startsWith(entry.key)) {
+        matchedPrefix = entry.key;
+        projectName = entry.value;
+        break;
+      }
+    }
+
+    if (matchedPrefix != null && projectName != null) {
+      // Replace the matched prefix with the project name
+      final relativePath = currentDir.substring(matchedPrefix.length);
+      displayDir = shortMode && relativePath.isEmpty ? '' : '$projectName/$relativePath ';
+    } else {
+      // Fallback to original logic with ~ replacement
+      final homeProjects = '${Platform.environment['HOME']}/Projects/$repoName';
+      if (shortMode) {
+        if (currentDir != homeProjects) {
+          displayDir = '${currentDir.replaceFirst(Platform.environment['HOME'] ?? '', '~')} ';
+        }
+      } else {
         displayDir = '${currentDir.replaceFirst(Platform.environment['HOME'] ?? '', '~')} ';
       }
-    } else {
-      displayDir = '${currentDir.replaceFirst(Platform.environment['HOME'] ?? '', '~')} ';
     }
 
     // Get git status and branch information

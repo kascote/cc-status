@@ -3,3 +3,4 @@
 .dart_tool/
 status
 cc_status.log
+sample_input.json
