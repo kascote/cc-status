@@ -4,6 +4,10 @@ import 'dart:math' as math;
 
 import 'package:logging/logging.dart';
 
+// ═══════════════════════════════════════════════════════════════════════════════
+// Constants & Config
+// ═══════════════════════════════════════════════════════════════════════════════
+
 /// Max context window tokens for percentage calculation.
 /// Current Claude models support 200k, but we use a conservative estimate
 /// accounting for system prompt overhead and safety margin.
@@ -34,15 +38,9 @@ enum AnsiColors {
   String toString() => value;
 }
 
-String? _getWorkspaceCurrentDir(Map<String, dynamic> json) => switch (json) {
-      {'workspace': {'current_dir': final String dir}} => dir,
-      _ => null,
-    };
-
-String? _getModelDisplayName(Map<String, dynamic> json) => switch (json) {
-      {'model': {'display_name': final String name}} => name,
-      _ => null,
-    };
+// ═══════════════════════════════════════════════════════════════════════════════
+// Data Models
+// ═══════════════════════════════════════════════════════════════════════════════
 
 /// Represents input data from Claude Code
 final class ClaudeInput {
@@ -120,12 +118,19 @@ final class TokenUsage {
   int get totalTokens => inputTokens + cacheReadInputTokens + cacheCreationInputTokens;
 }
 
-/// Gets the directory where logs should be stored
-String _getLogDirectory() {
-  // Get the directory where the executable is running
-  // This can be modified later if we want to change the log location
-  return Directory.current.path;
-}
+// ═══════════════════════════════════════════════════════════════════════════════
+// Utilities
+// ═══════════════════════════════════════════════════════════════════════════════
+
+String? _getWorkspaceCurrentDir(Map<String, dynamic> json) => switch (json) {
+      {'workspace': {'current_dir': final String dir}} => dir,
+      _ => null,
+    };
+
+String? _getModelDisplayName(Map<String, dynamic> json) => switch (json) {
+      {'model': {'display_name': final String name}} => name,
+      _ => null,
+    };
 
 /// Formats milliseconds duration as h:mm format
 String _formatDuration(int milliseconds) {
@@ -136,20 +141,48 @@ String _formatDuration(int milliseconds) {
   return '$hours:${minutes.toString().padLeft(2, '0')}';
 }
 
+/// Executes a command and returns the trimmed output, or empty string on failure
+Future<String> _exec(String command, {String? workingDirectory}) async {
+  try {
+    final result = await Process.run(
+      'sh',
+      ['-c', command],
+      workingDirectory: workingDirectory,
+      runInShell: false,
+    );
+
+    return result.exitCode == 0 ? (result.stdout as String).trim() : '';
+  } catch (e) {
+    return '';
+  }
+}
+
+/// Checks if directory is inside a git work tree
+Future<bool> _isGitRepo(String dir) async {
+  final output = await _exec('git rev-parse --is-inside-work-tree', workingDirectory: dir);
+  return output == 'true';
+}
+
+// ═══════════════════════════════════════════════════════════════════════════════
+// StatusGenerator
+// ═══════════════════════════════════════════════════════════════════════════════
+
 /// Main status generator class
 final class StatusGenerator {
   StatusGenerator() : _logger = Logger('StatusGenerator') {
-    _setupLogging();
+    _initLogging();
   }
 
+  static bool _loggingInitialized = false;
   final Logger _logger;
 
-  /// Sets up logging configuration
-  void _setupLogging() {
-    Logger.root.level = Level.WARNING; // Only log warnings and errors
+  static void _initLogging() {
+    if (_loggingInitialized) return;
+    _loggingInitialized = true;
+
+    Logger.root.level = Level.WARNING;
     Logger.root.onRecord.listen((record) {
-      final logDir = _getLogDirectory();
-      final logFile = File('$logDir/cc_status.log');
+      final logFile = File('${Directory.current.path}/cc_status.log');
 
       try {
         final timestamp = record.time.toIso8601String();
@@ -164,92 +197,6 @@ final class StatusGenerator {
     });
   }
 
-  /// Captures a sample of stdin input for debugging purposes
-  void _captureSample(String stdinContent) {
-    try {
-      final logDir = _getLogDirectory();
-      final sampleFile = File('$logDir/sample_input.json');
-
-      // Only create sample if it doesn't already exist
-      if (!sampleFile.existsSync()) {
-        final timestamp = DateTime.now().toIso8601String();
-        final sampleData = {
-          'timestamp': timestamp,
-          'raw_stdin': stdinContent,
-        };
-
-        sampleFile.writeAsStringSync(jsonEncode(sampleData));
-        stderr.writeln('Sample input captured to: ${sampleFile.path}');
-      }
-    } catch (e) {
-      _logger.warning('Failed to capture sample input: $e');
-    }
-  }
-
-  /// Performs cleanup of log files and cache files
-  Future<void> _performCleanup() async {
-    try {
-      final logDir = _getLogDirectory();
-      int filesDeleted = 0;
-
-      // Remove cc_status.log
-      final logFile = File('$logDir/cc_status.log');
-      if (logFile.existsSync()) {
-        logFile.deleteSync();
-        filesDeleted++;
-        stderr.writeln('Removed: ${logFile.path}');
-      }
-
-      // Remove sample_input.json
-      final sampleFile = File('$logDir/sample_input.json');
-      if (sampleFile.existsSync()) {
-        sampleFile.deleteSync();
-        filesDeleted++;
-        stderr.writeln('Removed: ${sampleFile.path}');
-      }
-
-      // Remove statusbar session files from git directory
-      final currentDir = Directory.current.path;
-      final revParseOutput = await _exec('git rev-parse --git-dir', workingDirectory: currentDir);
-      if (revParseOutput.isNotEmpty) {
-        final gitDir = revParseOutput.trim();
-        final statusbarDir = Directory('$gitDir/statusbar');
-
-        if (statusbarDir.existsSync()) {
-          final sessionFiles =
-              statusbarDir.listSync().where((file) => file is File && file.path.contains('session')).cast<File>();
-
-          for (final file in sessionFiles) {
-            file.deleteSync();
-            filesDeleted++;
-            stderr.writeln('Removed: ${file.path}');
-          }
-        }
-      }
-
-      stderr.writeln('Cleanup completed. $filesDeleted files removed.');
-    } catch (e) {
-      _logger.warning('Error during cleanup: $e');
-      stderr.writeln('Cleanup failed: $e');
-    }
-  }
-
-  /// Executes a command and returns the trimmed output, or empty string on failure
-  Future<String> _exec(String command, {String? workingDirectory}) async {
-    try {
-      final result = await Process.run(
-        'sh',
-        ['-c', command],
-        workingDirectory: workingDirectory,
-        runInShell: false,
-      );
-
-      return result.exitCode == 0 ? (result.stdout as String).trim() : '';
-    } catch (e) {
-      return '';
-    }
-  }
-
   /// Parses timestamp from various formats
   // ignore: avoid_annotating_with_dynamic
   int _parseTimestamp(dynamic timestamp) {
@@ -260,29 +207,24 @@ final class StatusGenerator {
     return -1;
   }
 
-  /// Parses transcript file once to extract context % and session duration
-  ({double contextPct, String? duration}) _parseTranscript(String? transcriptPath) {
-    if (transcriptPath == null) return (contextPct: 0, duration: null);
+  /// Parses transcript file via stream to extract context % and session duration
+  Future<({double contextPct, String? duration})> _parseTranscript(String? transcriptPath) async {
+    if (transcriptPath == null) return (contextPct: 0.0, duration: null);
 
     try {
       final file = File(transcriptPath);
-      if (!file.existsSync()) return (contextPct: 0, duration: null);
-
-      final lines = file.readAsLinesSync();
-      if (lines.isEmpty) return (contextPct: 0, duration: null);
+      if (!file.existsSync()) return (contextPct: 0.0, duration: null);
 
       int? firstTimestamp;
       int? lastTimestamp;
       Map<String, dynamic>? latestUsage;
       int latestUsageTimestamp = -1;
 
-      // Single pass: find first timestamp, track latest usage
-      for (final line in lines) {
-        final trimmed = line.trim();
-        if (trimmed.isEmpty) continue;
+      await for (final line in file.openRead().transform(utf8.decoder).transform(const LineSplitter())) {
+        if (line.isEmpty) continue;
 
         try {
-          final json = jsonDecode(trimmed) as Map<String, dynamic>;
+          final json = jsonDecode(line) as Map<String, dynamic>;
           final timestamp = _parseTimestamp(json['timestamp']);
 
           // Track first/last valid timestamps
@@ -326,7 +268,41 @@ final class StatusGenerator {
       _logger.warning('Error parsing transcript: $e');
     }
 
-    return (contextPct: 0, duration: null);
+    return (contextPct: 0.0, duration: null);
+  }
+
+  /// Builds the model display portion of the status line
+  Future<String> _buildModelDisplay(ClaudeInput input) async {
+    if (input.modelDisplayName == null) return '';
+
+    final abbrev = switch (input.modelDisplayName!) {
+      final name when name.contains('Opus') => 'Opus',
+      final name when name.contains('Sonnet') => 'Sonnet',
+      final name when name.contains('Haiku') => 'Haiku',
+      _ => '?',
+    };
+
+    final (:contextPct, :duration) = await _parseTranscript(input.transcriptPath);
+    final pctColor = switch (contextPct) {
+      >= 90 => AnsiColors.red,
+      >= 70 => AnsiColors.orange,
+      >= 50 => AnsiColors.yellow,
+      _ => AnsiColors.gray,
+    };
+
+    final durationInfo = duration != null ? ' • ${AnsiColors.lightGray}$duration${AnsiColors.reset}' : '';
+
+    // Add cost information if available
+    String costInfo = '';
+    if (input.cost != null) {
+      final cost = input.cost!;
+      final costUsd = cost.totalCostUsd.toStringAsFixed(2);
+      final totalDuration = _formatDuration(cost.totalDurationMs);
+      final apiDuration = _formatDuration(cost.totalApiDurationMs);
+      costInfo = ' • ${AnsiColors.lightGray}Cost: \$$costUsd | $totalDuration | $apiDuration${AnsiColors.reset}';
+    }
+
+    return ' ${AnsiColors.gray}• $pctColor$contextPct% ${AnsiColors.gray}$abbrev$durationInfo$costInfo';
   }
 
   /// Main status line generation function
@@ -356,38 +332,7 @@ final class StatusGenerator {
       _captureSample(stdinContent);
     }
 
-    // Build model display
-    String modelDisplay = '';
-    if (input.modelDisplayName != null) {
-      final abbrev = switch (input.modelDisplayName!) {
-        final name when name.contains('Opus') => 'Opus',
-        final name when name.contains('Sonnet') => 'Sonnet',
-        final name when name.contains('Haiku') => 'Haiku',
-        _ => '?',
-      };
-
-      final (:contextPct, :duration) = _parseTranscript(input.transcriptPath);
-      final pctColor = switch (contextPct) {
-        >= 90 => AnsiColors.red,
-        >= 70 => AnsiColors.orange,
-        >= 50 => AnsiColors.yellow,
-        _ => AnsiColors.gray,
-      };
-
-      final durationInfo = duration != null ? ' • ${AnsiColors.lightGray}$duration${AnsiColors.reset}' : '';
-
-      // Add cost information if available
-      String costInfo = '';
-      if (input.cost != null) {
-        final cost = input.cost!;
-        final costUsd = cost.totalCostUsd.toStringAsFixed(2);
-        final totalDuration = _formatDuration(cost.totalDurationMs);
-        final apiDuration = _formatDuration(cost.totalApiDurationMs);
-        costInfo = ' • ${AnsiColors.lightGray}Cost: \$$costUsd | $totalDuration | $apiDuration${AnsiColors.reset}';
-      }
-
-      modelDisplay = ' ${AnsiColors.gray}• $pctColor$contextPct% ${AnsiColors.gray}$abbrev$durationInfo$costInfo';
-    }
+    final modelDisplay = await _buildModelDisplay(input);
 
     // Handle non-directory cases
     final currentDir = input.currentDir;
@@ -395,16 +340,11 @@ final class StatusGenerator {
       return '${AnsiColors.cyan}~${AnsiColors.reset}$modelDisplay';
     }
 
-    // Check if git repository and get git directory
-    final revParseOutput = await _exec('git rev-parse --is-inside-work-tree --git-dir', workingDirectory: currentDir);
-    final revParseLines = revParseOutput.split('\n');
-    final isGitRepo = revParseLines.isNotEmpty ? revParseLines[0] : '';
-    if (isGitRepo != 'true') {
+    // Check if git repository
+    if (!await _isGitRepo(currentDir)) {
       final displayPath = currentDir.replaceFirst(Platform.environment['HOME'] ?? '', '~');
       return '${AnsiColors.cyan}$displayPath${AnsiColors.reset}$modelDisplay';
     }
-    final repoUrl = await _exec('git remote get-url origin', workingDirectory: currentDir);
-    final repoName = repoUrl.isNotEmpty ? repoUrl.split('/').last.replaceAll('.git', '') : '';
 
     // Determine display directory using _homeProjects map
     String displayDir = '';
@@ -425,15 +365,7 @@ final class StatusGenerator {
       final relativePath = currentDir.substring(matchedPrefix.length);
       displayDir = shortMode && relativePath.isEmpty ? '' : '$projectName/$relativePath ';
     } else {
-      // Fallback to original logic with ~ replacement
-      final homeProjects = '${Platform.environment['HOME']}/Projects/$repoName';
-      if (shortMode) {
-        if (currentDir != homeProjects) {
-          displayDir = '${currentDir.replaceFirst(Platform.environment['HOME'] ?? '', '~')} ';
-        }
-      } else {
-        displayDir = '${currentDir.replaceFirst(Platform.environment['HOME'] ?? '', '~')} ';
-      }
+      displayDir = '${currentDir.replaceFirst(Platform.environment['HOME'] ?? '', '~')} ';
     }
 
     // Get session summary and PR info
@@ -443,8 +375,61 @@ final class StatusGenerator {
     if (displayDir.isEmpty) {
       return '$modelDisplay$sessionIdDisplay';
     } else {
-      return '${AnsiColors.cyan}$displayDir${AnsiColors.reset}'
-          '$modelDisplay$sessionIdDisplay';
+      return '${AnsiColors.cyan}$displayDir${AnsiColors.reset}$modelDisplay$sessionIdDisplay';
+    }
+  }
+
+  // ═══════════════════════════════════════════════════════════════════════════════
+  // Debug & Maintenance Utilities
+  // ═══════════════════════════════════════════════════════════════════════════════
+
+  /// Captures a sample of stdin input for debugging purposes
+  void _captureSample(String stdinContent) {
+    try {
+      final sampleFile = File('${Directory.current.path}/sample_input.json');
+
+      // Only create sample if it doesn't already exist
+      if (!sampleFile.existsSync()) {
+        final timestamp = DateTime.now().toIso8601String();
+        final sampleData = {
+          'timestamp': timestamp,
+          'raw_stdin': stdinContent,
+        };
+
+        sampleFile.writeAsStringSync(jsonEncode(sampleData));
+        stderr.writeln('Sample input captured to: ${sampleFile.path}');
+      }
+    } catch (e) {
+      _logger.warning('Failed to capture sample input: $e');
+    }
+  }
+
+  /// Performs cleanup of log files and cache files
+  Future<void> _performCleanup() async {
+    try {
+      final logDir = Directory.current.path;
+      int filesDeleted = 0;
+
+      // Remove cc_status.log
+      final logFile = File('$logDir/cc_status.log');
+      if (logFile.existsSync()) {
+        logFile.deleteSync();
+        filesDeleted++;
+        stderr.writeln('Removed: ${logFile.path}');
+      }
+
+      // Remove sample_input.json
+      final sampleFile = File('$logDir/sample_input.json');
+      if (sampleFile.existsSync()) {
+        sampleFile.deleteSync();
+        filesDeleted++;
+        stderr.writeln('Removed: ${sampleFile.path}');
+      }
+
+      stderr.writeln('Cleanup completed. $filesDeleted files removed.');
+    } catch (e) {
+      _logger.warning('Error during cleanup: $e');
+      stderr.writeln('Cleanup failed: $e');
     }
   }
 }
