@@ -157,6 +157,16 @@ Future<String> _exec(String command, {String? workingDirectory}) async {
   }
 }
 
+/// Parses timestamp from int or ISO string, returns -1 on failure
+// ignore: avoid_annotating_with_dynamic
+int _parseTimestamp(dynamic timestamp) {
+  if (timestamp is int) return timestamp;
+  if (timestamp is String) {
+    return DateTime.tryParse(timestamp)?.millisecondsSinceEpoch ?? -1;
+  }
+  return -1;
+}
+
 /// Checks if directory is inside a git work tree
 Future<bool> _isGitRepo(String dir) async {
   final output = await _exec('git rev-parse --is-inside-work-tree', workingDirectory: dir);
@@ -195,16 +205,6 @@ final class StatusGenerator {
         stderr.writeln('Failed to create log file: ${record.message}');
       }
     });
-  }
-
-  /// Parses timestamp from various formats
-  // ignore: avoid_annotating_with_dynamic
-  int _parseTimestamp(dynamic timestamp) {
-    if (timestamp is int) return timestamp;
-    if (timestamp is String) {
-      return DateTime.tryParse(timestamp)?.millisecondsSinceEpoch ?? -1;
-    }
-    return -1;
   }
 
   /// Parses transcript file via stream to extract context % and session duration
@@ -299,10 +299,11 @@ final class StatusGenerator {
       final costUsd = cost.totalCostUsd.toStringAsFixed(2);
       final totalDuration = _formatDuration(cost.totalDurationMs);
       final apiDuration = _formatDuration(cost.totalApiDurationMs);
-      costInfo = ' • ${AnsiColors.lightGray}Cost: \$$costUsd | $totalDuration | $apiDuration${AnsiColors.reset}';
+      costInfo =
+          ' ${AnsiColors.gray}• Cost: ${AnsiColors.lightGray}\$$costUsd ${AnsiColors.gray}• ${AnsiColors.lightGray}$totalDuration ${AnsiColors.gray}• ${AnsiColors.lightGray}$apiDuration${AnsiColors.reset}';
     }
 
-    return ' ${AnsiColors.gray}• $pctColor$contextPct% ${AnsiColors.gray}$abbrev$durationInfo$costInfo';
+    return ' ${AnsiColors.gray}• ${AnsiColors.lightGray}$pctColor$contextPct% $abbrev$durationInfo$costInfo';
   }
 
   /// Main status line generation function
