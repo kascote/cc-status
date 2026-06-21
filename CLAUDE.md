@@ -19,7 +19,7 @@ Own/cc-status.main • 130k Opus • Cost: $0.12 • 0:45 • api 0:30 • <sess
 ## Commands
 
 ### Development
-- `dart bin/status.dart [--short] [--capture-sample] [--cleanup]` - Run the generator (reads JSON from stdin)
+- `dart bin/status.dart [--short] [--capture-sample] [--cleanup] [--timing]` - Run the generator (reads JSON from stdin)
 - `dart analyze` (or `make lint`) - Run static analysis using the `lints` package
 - `dart format .` (or `make format`) - Format the code
 - `dart test` (or `make test`) - Run tests (no test files currently present)
@@ -28,6 +28,7 @@ Flags:
 - `--short` - Omit the directory segment when the working dir is exactly a mapped project root
 - `--capture-sample` - Write the raw stdin payload to `sample_input.json` (only if it doesn't already exist), for debugging input shapes
 - `--cleanup` - Delete generated artifacts (`cc_status.log`, `sample_input.json`) and exit
+- `--timing` - Append `run`/`parse` timings to the line (total in-function time and transcript parse time), for profiling
 
 ### Building
 - `dart compile exe bin/status.dart -o status` (or `make build`) - Compile to native executable

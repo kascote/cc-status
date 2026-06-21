@@ -193,6 +193,9 @@ final class StatusGenerator {
   static bool _loggingInitialized = false;
   final Logger _logger;
 
+  /// Time spent in [_parseTranscript], surfaced by the `--timing` flag.
+  Duration _parseElapsed = Duration.zero;
+
   static void _initLogging() {
     if (_loggingInitialized) return;
     _loggingInitialized = true;
@@ -267,7 +270,10 @@ final class StatusGenerator {
       _ => '?',
     };
 
+    final parseSw = Stopwatch()..start();
     final tokens = await _parseTranscript(input.transcriptPath);
+    _parseElapsed = parseSw.elapsed;
+
     final tokenColor = switch (tokens) {
       >= _tokensCritical => AnsiColors.red,
       >= _tokensHigh => AnsiColors.orange,
@@ -302,9 +308,11 @@ final class StatusGenerator {
 
   /// Main status line generation function
   Future<String> generateStatusLine(List<String> args) async {
+    final total = Stopwatch()..start();
     final shortMode = args.contains('--short');
     final captureSample = args.contains('--capture-sample');
     final cleanup = args.contains('--cleanup');
+    final timing = args.contains('--timing');
 
     // Handle cleanup mode
     if (cleanup) {
@@ -329,22 +337,30 @@ final class StatusGenerator {
 
     final modelDisplay = await _buildModelDisplay(input);
 
-    // No workspace directory: just show a home marker.
+    final String line;
     final currentDir = input.currentDir;
     if (currentDir == null) {
-      return '${_paint(AnsiColors.cyan, '~')}$modelDisplay';
-    }
-
-    // Outside a git work tree: show the plain (home-abbreviated) path.
-    if (!await _isGitRepo(currentDir)) {
+      // No workspace directory: just show a home marker.
+      line = '${_paint(AnsiColors.cyan, '~')}$modelDisplay';
+    } else if (!await _isGitRepo(currentDir)) {
+      // Outside a git work tree: show the plain (home-abbreviated) path.
       final displayPath = currentDir.replaceFirst(Platform.environment['HOME'] ?? '', '~');
-      return '${_paint(AnsiColors.cyan, displayPath)}$modelDisplay';
+      line = '${_paint(AnsiColors.cyan, displayPath)}$modelDisplay';
+    } else {
+      final location = await _buildLocation(currentDir, shortMode: shortMode);
+      final sessionIdDisplay = input.sessionId == null ? '' : '${_sep()}${_paint(AnsiColors.gray, input.sessionId!)}';
+      line = '$location$modelDisplay$sessionIdDisplay';
     }
 
-    final location = await _buildLocation(currentDir, shortMode: shortMode);
-    final sessionIdDisplay = input.sessionId == null ? '' : '${_sep()}${_paint(AnsiColors.gray, input.sessionId!)}';
+    return timing ? '$line${_buildTimingInfo(total)}' : line;
+  }
 
-    return '$location$modelDisplay$sessionIdDisplay';
+  /// Builds the optional `--timing` segment: total in-function run time and the
+  /// transcript parse time (both in milliseconds, sub-ms precision).
+  String _buildTimingInfo(Stopwatch total) {
+    String ms(int micros) => '${(micros / 1000).toStringAsFixed(1)}ms';
+    return '${_sep()}${_paint(AnsiColors.gray, 'run')} ${_paint(AnsiColors.lightGray, ms(total.elapsedMicroseconds))}'
+        '${_sep()}${_paint(AnsiColors.gray, 'parse')} ${_paint(AnsiColors.lightGray, ms(_parseElapsed.inMicroseconds))}';
   }
 
   /// Builds the directory + git-branch portion of the status line for a repo.
