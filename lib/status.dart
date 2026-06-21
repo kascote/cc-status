@@ -145,6 +145,13 @@ String _formatTokens(int tokens) {
   return '${trimmed}k';
 }
 
+/// Wraps [text] in [color] and resets afterward, so the color cannot bleed into
+/// later segments of the status line.
+String _paint(AnsiColors color, String text) => '$color$text${AnsiColors.reset}';
+
+/// The standard " • " separator: a gray bullet that resets after itself.
+String _sep() => ' ${_paint(AnsiColors.gray, '•')} ';
+
 /// Runs `git` with [args] in [dir], returning trimmed stdout or empty string on failure.
 Future<String> _git(List<String> args, String dir) async {
   try {
@@ -288,29 +295,29 @@ final class StatusGenerator {
       _ => AnsiColors.gray,
     };
 
-    final durationInfo =
-        duration != null ? ' ${AnsiColors.gray}• ${AnsiColors.lightGray}$duration${AnsiColors.reset}' : '';
+    // Build from self-contained (colored + reset) segments joined by one
+    // separator, so no color can bleed across them.
+    final parts = <String>[
+      _paint(tokenColor, '${_formatTokens(tokens)} $abbrev'),
+      if (duration != null) _paint(AnsiColors.lightGray, duration),
+    ];
 
-    // Add cost information if available
-    String costInfo = '';
-    if (input.cost != null) {
-      final cost = input.cost!;
+    final cost = input.cost;
+    if (cost != null) {
       final costUsd = cost.totalCostUsd.toStringAsFixed(2);
-      final totalDuration = _formatDuration(cost.totalDurationMs);
-      final apiDuration = _formatDuration(cost.totalApiDurationMs);
+      parts.add('${_paint(AnsiColors.gray, 'Cost:')} ${_paint(AnsiColors.lightGray, '\$$costUsd')}');
+      parts.add(_paint(AnsiColors.lightGray, _formatDuration(cost.totalDurationMs)));
+      parts.add(_paint(AnsiColors.lightGray, _formatDuration(cost.totalApiDurationMs)));
 
-      // Session diff (lines added/removed), only when there is a change
-      String diffInfo = '';
+      // Session diff (lines added/removed), only when there is a change.
       if (cost.totalLinesAdded > 0 || cost.totalLinesRemoved > 0) {
-        diffInfo =
-            ' ${AnsiColors.gray}• ${AnsiColors.green}+${cost.totalLinesAdded}${AnsiColors.gray}/${AnsiColors.red}-${cost.totalLinesRemoved}${AnsiColors.reset}';
+        parts.add('${_paint(AnsiColors.green, '+${cost.totalLinesAdded}')}'
+            '${_paint(AnsiColors.gray, '/')}'
+            '${_paint(AnsiColors.red, '-${cost.totalLinesRemoved}')}');
       }
-
-      costInfo =
-          ' ${AnsiColors.gray}• Cost: ${AnsiColors.lightGray}\$$costUsd ${AnsiColors.gray}• ${AnsiColors.lightGray}$totalDuration ${AnsiColors.gray}• ${AnsiColors.lightGray}$apiDuration${AnsiColors.reset}$diffInfo';
     }
 
-    return ' ${AnsiColors.gray}• ${AnsiColors.lightGray}$tokenColor${_formatTokens(tokens)} $abbrev$durationInfo$costInfo';
+    return '${_sep()}${parts.join(_sep())}';
   }
 
   /// Main status line generation function
@@ -345,18 +352,17 @@ final class StatusGenerator {
     // No workspace directory: just show a home marker.
     final currentDir = input.currentDir;
     if (currentDir == null) {
-      return '${AnsiColors.cyan}~${AnsiColors.reset}$modelDisplay';
+      return '${_paint(AnsiColors.cyan, '~')}$modelDisplay';
     }
 
     // Outside a git work tree: show the plain (home-abbreviated) path.
     if (!await _isGitRepo(currentDir)) {
       final displayPath = currentDir.replaceFirst(Platform.environment['HOME'] ?? '', '~');
-      return '${AnsiColors.cyan}$displayPath${AnsiColors.reset}$modelDisplay';
+      return '${_paint(AnsiColors.cyan, displayPath)}$modelDisplay';
     }
 
     final location = await _buildLocation(currentDir, shortMode: shortMode);
-    final sessionIdDisplay =
-        input.sessionId != null ? ' ${AnsiColors.gray}• ${input.sessionId}${AnsiColors.reset}' : '';
+    final sessionIdDisplay = input.sessionId == null ? '' : '${_sep()}${_paint(AnsiColors.gray, input.sessionId!)}';
 
     return '$location$modelDisplay$sessionIdDisplay';
   }
@@ -386,13 +392,13 @@ final class StatusGenerator {
       displayDir = currentDir.replaceFirst(Platform.environment['HOME'] ?? '', '~');
     }
 
-    // Append the current branch next to the directory, separated by a dot.
+    // Self-contained segments: cyan directory, a gray dot, then the green branch.
     final branch = await _getBranch(currentDir);
-    final branchSegment =
-        branch.isEmpty ? '' : '${displayDir.isEmpty ? '' : '${AnsiColors.gray}.'}${AnsiColors.green}$branch';
+    final dirPart = displayDir.isEmpty ? '' : _paint(AnsiColors.cyan, displayDir);
+    final dotPart = displayDir.isEmpty || branch.isEmpty ? '' : _paint(AnsiColors.gray, '.');
+    final branchPart = branch.isEmpty ? '' : _paint(AnsiColors.green, branch);
 
-    if (displayDir.isEmpty && branchSegment.isEmpty) return '';
-    return '${AnsiColors.cyan}$displayDir$branchSegment${AnsiColors.reset}';
+    return '$dirPart$dotPart$branchPart';
   }
 
   // ═══════════════════════════════════════════════════════════════════════════════
