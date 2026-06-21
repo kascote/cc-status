@@ -3,7 +3,7 @@ description: A Claude Code statusline generator written in Dart
 version: 1.0.0
 
 environment:
-  sdk: ^3.0.0
+  sdk: ^3.12.0
 
 dependencies:
   logging: ^1.2.0

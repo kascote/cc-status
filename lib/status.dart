@@ -43,21 +43,15 @@ enum AnsiColors {
 
 /// Represents input data from Claude Code
 final class ClaudeInput {
-  const ClaudeInput({
-    this.currentDir,
-    this.modelDisplayName,
-    this.sessionId,
-    this.transcriptPath,
-    this.cost,
-  });
+  const ClaudeInput({this.currentDir, this.modelDisplayName, this.sessionId, this.transcriptPath, this.cost});
 
   factory ClaudeInput.fromJson(Map<String, dynamic> json) => ClaudeInput(
-        currentDir: _getWorkspaceCurrentDir(json),
-        modelDisplayName: _getModelDisplayName(json),
-        sessionId: json['session_id'] as String?,
-        transcriptPath: json['transcript_path'] as String?,
-        cost: json['cost'] != null ? Cost.fromJson(json['cost'] as Map<String, dynamic>) : null,
-      );
+    currentDir: _getWorkspaceCurrentDir(json),
+    modelDisplayName: _getModelDisplayName(json),
+    sessionId: json['session_id'] as String?,
+    transcriptPath: json['transcript_path'] as String?,
+    cost: json['cost'] != null ? Cost.fromJson(json['cost'] as Map<String, dynamic>) : null,
+  );
 
   final String? currentDir;
   final String? modelDisplayName;
@@ -77,12 +71,12 @@ final class Cost {
   });
 
   factory Cost.fromJson(Map<String, dynamic> json) => Cost(
-        totalCostUsd: (json['total_cost_usd'] as num?)?.toDouble() ?? 0.0,
-        totalDurationMs: json['total_duration_ms'] as int? ?? 0,
-        totalApiDurationMs: json['total_api_duration_ms'] as int? ?? 0,
-        totalLinesAdded: json['total_lines_added'] as int? ?? 0,
-        totalLinesRemoved: json['total_lines_removed'] as int? ?? 0,
-      );
+    totalCostUsd: (json['total_cost_usd'] as num?)?.toDouble() ?? 0.0,
+    totalDurationMs: json['total_duration_ms'] as int? ?? 0,
+    totalApiDurationMs: json['total_api_duration_ms'] as int? ?? 0,
+    totalLinesAdded: json['total_lines_added'] as int? ?? 0,
+    totalLinesRemoved: json['total_lines_removed'] as int? ?? 0,
+  );
 
   final double totalCostUsd;
   final int totalDurationMs;
@@ -93,17 +87,13 @@ final class Cost {
 
 /// Represents a transcript message usage data
 final class TokenUsage {
-  const TokenUsage({
-    this.inputTokens = 0,
-    this.cacheReadInputTokens = 0,
-    this.cacheCreationInputTokens = 0,
-  });
+  const TokenUsage({this.inputTokens = 0, this.cacheReadInputTokens = 0, this.cacheCreationInputTokens = 0});
 
   factory TokenUsage.fromJson(Map<String, dynamic> json) => TokenUsage(
-        inputTokens: json['input_tokens'] as int? ?? 0,
-        cacheReadInputTokens: json['cache_read_input_tokens'] as int? ?? 0,
-        cacheCreationInputTokens: json['cache_creation_input_tokens'] as int? ?? 0,
-      );
+    inputTokens: json['input_tokens'] as int? ?? 0,
+    cacheReadInputTokens: json['cache_read_input_tokens'] as int? ?? 0,
+    cacheCreationInputTokens: json['cache_creation_input_tokens'] as int? ?? 0,
+  );
 
   final int inputTokens;
   final int cacheReadInputTokens;
@@ -119,14 +109,14 @@ final class TokenUsage {
 // ═══════════════════════════════════════════════════════════════════════════════
 
 String? _getWorkspaceCurrentDir(Map<String, dynamic> json) => switch (json) {
-      {'workspace': {'current_dir': final String dir}} => dir,
-      _ => null,
-    };
+  {'workspace': {'current_dir': final String dir}} => dir,
+  _ => null,
+};
 
 String? _getModelDisplayName(Map<String, dynamic> json) => switch (json) {
-      {'model': {'display_name': final String name}} => name,
-      _ => null,
-    };
+  {'model': {'display_name': final String name}} => name,
+  _ => null,
+};
 
 /// Formats milliseconds duration as h:mm format
 String _formatDuration(int milliseconds) {
@@ -283,9 +273,7 @@ final class StatusGenerator {
 
     // Build from self-contained (colored + reset) segments joined by one
     // separator, so no color can bleed across them.
-    final parts = <String>[
-      _paint(tokenColor, '${_formatTokens(tokens)} $abbrev'),
-    ];
+    final parts = <String>[_paint(tokenColor, '${_formatTokens(tokens)} $abbrev')];
 
     final cost = input.cost;
     if (cost != null) {
@@ -297,9 +285,11 @@ final class StatusGenerator {
 
       // Session diff (lines added/removed), only when there is a change.
       if (cost.totalLinesAdded > 0 || cost.totalLinesRemoved > 0) {
-        parts.add('${_paint(AnsiColors.green, '+${cost.totalLinesAdded}')}'
-            '${_paint(AnsiColors.gray, '/')}'
-            '${_paint(AnsiColors.red, '-${cost.totalLinesRemoved}')}');
+        parts.add(
+          '${_paint(AnsiColors.green, '+${cost.totalLinesAdded}')}'
+          '${_paint(AnsiColors.gray, '/')}'
+          '${_paint(AnsiColors.red, '-${cost.totalLinesRemoved}')}',
+        );
       }
     }
 
@@ -409,10 +399,7 @@ final class StatusGenerator {
       // Only create sample if it doesn't already exist
       if (!sampleFile.existsSync()) {
         final timestamp = DateTime.now().toIso8601String();
-        final sampleData = {
-          'timestamp': timestamp,
-          'raw_stdin': stdinContent,
-        };
+        final sampleData = {'timestamp': timestamp, 'raw_stdin': stdinContent};
 
         sampleFile.writeAsStringSync(jsonEncode(sampleData));
         stderr.writeln('Sample input captured to: ${sampleFile.path}');
