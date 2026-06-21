@@ -1,17 +1,11 @@
 import 'dart:convert';
 import 'dart:io';
-import 'dart:math' as math;
 
 import 'package:logging/logging.dart';
 
 // ═══════════════════════════════════════════════════════════════════════════════
 // Constants & Config
 // ═══════════════════════════════════════════════════════════════════════════════
-
-/// Max context window tokens for percentage calculation.
-/// Current Claude models support 200k, but we use a conservative estimate
-/// accounting for system prompt overhead and safety margin.
-const _maxContextTokens = 156000;
 
 final _homeProjects = {
   '${Platform.environment['HOME']}/dev/g/': 'Work',
@@ -141,6 +135,14 @@ String _formatDuration(int milliseconds) {
   return '$hours:${minutes.toString().padLeft(2, '0')}';
 }
 
+/// Formats a token count in thousands with one decimal, dropping a trailing ".0",
+/// e.g. 200 -> "0.2k", 1000 -> "1k", 1500 -> "1.5k", 149500 -> "149.5k"
+String _formatTokens(int tokens) {
+  final formatted = (tokens / 1000).toStringAsFixed(1);
+  final trimmed = formatted.endsWith('.0') ? formatted.substring(0, formatted.length - 2) : formatted;
+  return '${trimmed}k';
+}
+
 /// Executes a command and returns the trimmed output, or empty string on failure
 Future<String> _exec(String command, {String? workingDirectory}) async {
   try {
@@ -172,6 +174,9 @@ Future<bool> _isGitRepo(String dir) async {
   final output = await _exec('git rev-parse --is-inside-work-tree', workingDirectory: dir);
   return output == 'true';
 }
+
+/// Returns the current git branch name, or empty string if unavailable (e.g. detached HEAD)
+Future<String> _getBranch(String dir) async => _exec('git branch --show-current', workingDirectory: dir);
 
 // ═══════════════════════════════════════════════════════════════════════════════
 // StatusGenerator
@@ -207,13 +212,13 @@ final class StatusGenerator {
     });
   }
 
-  /// Parses transcript file via stream to extract context % and session duration
-  Future<({double contextPct, String? duration})> _parseTranscript(String? transcriptPath) async {
-    if (transcriptPath == null) return (contextPct: 0.0, duration: null);
+  /// Parses transcript file via stream to extract context token count and session duration
+  Future<({int tokens, String? duration})> _parseTranscript(String? transcriptPath) async {
+    if (transcriptPath == null) return (tokens: 0, duration: null);
 
     try {
       final file = File(transcriptPath);
-      if (!file.existsSync()) return (contextPct: 0.0, duration: null);
+      if (!file.existsSync()) return (tokens: 0, duration: null);
 
       int? firstTimestamp;
       int? lastTimestamp;
@@ -248,12 +253,10 @@ final class StatusGenerator {
         }
       }
 
-      // Calculate context percentage
-      double contextPct = 0;
+      // Extract current context token count from the latest assistant usage
+      int tokens = 0;
       if (latestUsage != null) {
-        final usage = TokenUsage.fromJson(latestUsage);
-        final pct = math.min(100.0, (usage.totalTokens * 100) / _maxContextTokens);
-        contextPct = pct >= 90 ? double.parse(pct.toStringAsFixed(1)) : pct.roundToDouble();
+        tokens = TokenUsage.fromJson(latestUsage).totalTokens;
       }
 
       // Calculate duration
@@ -263,12 +266,12 @@ final class StatusGenerator {
         duration = durationMs < 60000 ? '<1m' : _formatDuration(durationMs);
       }
 
-      return (contextPct: contextPct, duration: duration);
+      return (tokens: tokens, duration: duration);
     } catch (e) {
       _logger.warning('Error parsing transcript: $e');
     }
 
-    return (contextPct: 0.0, duration: null);
+    return (tokens: 0, duration: null);
   }
 
   /// Builds the model display portion of the status line
@@ -282,11 +285,11 @@ final class StatusGenerator {
       _ => '?',
     };
 
-    final (:contextPct, :duration) = await _parseTranscript(input.transcriptPath);
-    final pctColor = switch (contextPct) {
-      >= 90 => AnsiColors.red,
-      >= 70 => AnsiColors.orange,
-      >= 50 => AnsiColors.yellow,
+    final (:tokens, :duration) = await _parseTranscript(input.transcriptPath);
+    final tokenColor = switch (tokens) {
+      >= 150000 => AnsiColors.red,
+      >= 120000 => AnsiColors.orange,
+      >= 80000 => AnsiColors.yellow,
       _ => AnsiColors.gray,
     };
 
@@ -299,11 +302,19 @@ final class StatusGenerator {
       final costUsd = cost.totalCostUsd.toStringAsFixed(2);
       final totalDuration = _formatDuration(cost.totalDurationMs);
       final apiDuration = _formatDuration(cost.totalApiDurationMs);
+
+      // Session diff (lines added/removed), only when there is a change
+      String diffInfo = '';
+      if (cost.totalLinesAdded > 0 || cost.totalLinesRemoved > 0) {
+        diffInfo =
+            ' ${AnsiColors.gray}• ${AnsiColors.green}+${cost.totalLinesAdded}${AnsiColors.gray}/${AnsiColors.red}-${cost.totalLinesRemoved}${AnsiColors.reset}';
+      }
+
       costInfo =
-          ' ${AnsiColors.gray}• Cost: ${AnsiColors.lightGray}\$$costUsd ${AnsiColors.gray}• ${AnsiColors.lightGray}$totalDuration ${AnsiColors.gray}• ${AnsiColors.lightGray}$apiDuration${AnsiColors.reset}';
+          ' ${AnsiColors.gray}• Cost: ${AnsiColors.lightGray}\$$costUsd ${AnsiColors.gray}• ${AnsiColors.lightGray}$totalDuration ${AnsiColors.gray}• ${AnsiColors.lightGray}$apiDuration${AnsiColors.reset}$diffInfo';
     }
 
-    return ' ${AnsiColors.gray}• ${AnsiColors.lightGray}$pctColor$contextPct% $abbrev$durationInfo$costInfo';
+    return ' ${AnsiColors.gray}• ${AnsiColors.lightGray}$tokenColor${_formatTokens(tokens)} $abbrev$durationInfo$costInfo';
   }
 
   /// Main status line generation function
@@ -364,20 +375,24 @@ final class StatusGenerator {
     if (matchedPrefix != null && projectName != null) {
       // Replace the matched prefix with the project name
       final relativePath = currentDir.substring(matchedPrefix.length);
-      displayDir = shortMode && relativePath.isEmpty ? '' : '$projectName/$relativePath ';
+      displayDir = shortMode && relativePath.isEmpty ? '' : '$projectName/$relativePath';
     } else {
-      displayDir = '${currentDir.replaceFirst(Platform.environment['HOME'] ?? '', '~')} ';
+      displayDir = currentDir.replaceFirst(Platform.environment['HOME'] ?? '', '~');
     }
 
-    // Get session summary and PR info
+    // Append the current git branch next to the directory, separated by a dot
+    final branch = await _getBranch(currentDir);
+    final branchSegment =
+        branch.isEmpty ? '' : '${displayDir.isEmpty ? '' : '${AnsiColors.gray}.'}${AnsiColors.green}$branch';
+
+    final location = displayDir.isEmpty && branchSegment.isEmpty
+        ? ''
+        : '${AnsiColors.cyan}$displayDir$branchSegment${AnsiColors.reset} ';
+
     final sessionIdDisplay =
         input.sessionId != null ? ' ${AnsiColors.gray}• ${input.sessionId}${AnsiColors.reset}' : '';
 
-    if (displayDir.isEmpty) {
-      return '$modelDisplay$sessionIdDisplay';
-    } else {
-      return '${AnsiColors.cyan}$displayDir${AnsiColors.reset}$modelDisplay$sessionIdDisplay';
-    }
+    return '$location$modelDisplay$sessionIdDisplay';
   }
 
   // ═══════════════════════════════════════════════════════════════════════════════

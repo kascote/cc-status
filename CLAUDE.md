@@ -4,59 +4,100 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project Overview
 
-This is a Dart-based Claude Code statusline generator that creates formatted statuslines for display in shells and terminals. The project outputs rich terminal status information including git status, PR checks, session context, and Claude model information with ANSI color formatting.
+This is a Dart-based Claude Code statusline generator. It reads Claude Code's
+session JSON from stdin and prints a single colorized status line containing the
+current directory and git branch, context token count, model abbreviation,
+session duration, cost, and session id. Output is ANSI-colored for terminal
+display.
+
+A typical line looks like:
+
+```
+Own/cc-status.main • 130k Opus • 1:03 • Cost: $0.12 • 0:45 • 0:30 • <session-id>
+```
 
 ## Commands
 
 ### Development
-- `dart bin/status.dart [--short] [--skip-pr-status]` - Run the status generator directly
-- `dart analyze` - Run static analysis using the lints package
-- `dart test` - Run tests (if test files exist)
+- `dart bin/status.dart [--short] [--capture-sample] [--cleanup]` - Run the generator (reads JSON from stdin)
+- `dart analyze` (or `make lint`) - Run static analysis using the `lints` package
+- `dart format .` (or `make format`) - Format the code
+- `dart test` (or `make test`) - Run tests (no test files currently present)
+
+Flags:
+- `--short` - Omit the directory segment when the working dir is exactly a mapped project root
+- `--capture-sample` - Write the raw stdin payload to `sample_input.json` (only if it doesn't already exist), for debugging input shapes
+- `--cleanup` - Delete generated artifacts (`cc_status.log`, `sample_input.json`) and exit
 
 ### Building
-- `dart compile exe bin/status.dart -o status` - Compile to native executable
+- `dart compile exe bin/status.dart -o status` (or `make build`) - Compile to native executable
+- `make clean` - Remove the compiled `status` binary
 
 ## Architecture
 
 ### Core Components
 
-**StatusGenerator class (`lib/status.dart`)**: The main engine that processes input from Claude Code and generates formatted statuslines. Key responsibilities:
-- Parses JSON input from Claude Code containing workspace, model, and session information
-- Executes git commands to gather repository status and PR information
-- Implements caching for expensive operations (git commands, PR status checks)
-- Generates session summaries using the `claude` CLI tool in background processes
-- Formats output with ANSI colors for terminal display
+**StatusGenerator class (`lib/status.dart`)**: The single engine that does all the
+work. Key responsibilities:
+- Reads JSON from stdin and parses it into a `ClaudeInput` (workspace, model, session id, transcript path, cost)
+- Streams the transcript JSONL file to compute the current context token count and session duration
+- Maps the working directory to a friendly display name (see `_homeProjects`) and appends the current git branch
+- Formats the final line with ANSI colors
+- Provides maintenance modes (`--capture-sample`, `--cleanup`)
+- Writes warnings to a `cc_status.log` file via `package:logging`
 
-**Data Models**: Several final classes define the data structures:
-- `ClaudeInput`: Represents input from Claude Code (workspace, model, session data)
-- `GitStatus`: Git repository state with file counts and line deltas
-- `TokenUsage`: Context window usage parsed from transcript files
-- `PrCheck`: PR status check information with bucket categorization
+The only external processes it runs are two git reads:
+`git rev-parse --is-inside-work-tree` (via `_isGitRepo`) and
+`git branch --show-current` (via `_getBranch`). There is no PR/`gh`
+integration and no background summary generation.
 
-**Entry Point (`bin/status.dart`)**: Simple CLI wrapper that reads arguments, instantiates StatusGenerator, and outputs the result to stdout.
+**Data Models** (all `final class`):
+- `ClaudeInput`: Parsed stdin payload (`current_dir`, model `display_name`, `session_id`, `transcript_path`, and nested `cost`)
+- `Cost`: Cost/duration totals from the input (`total_cost_usd`, `total_duration_ms`, `total_api_duration_ms`, `total_lines_added`, `total_lines_removed`)
+- `TokenUsage`: Per-message token counts parsed from the transcript. `totalTokens` sums input + cache-read + cache-creation tokens (output tokens are intentionally excluded — they count toward the next request's input)
+
+**Entry Point (`bin/status.dart`)**: Minimal CLI wrapper that instantiates
+`StatusGenerator`, calls `generateStatusLine(arguments)`, and writes the result to
+stdout.
 
 ### Key Features
 
-**Caching System**: Uses `CacheEntry<T>` with TTL-based expiration to avoid expensive git/API calls. Cache keys include git branch names and PR status identifiers.
+**Transcript Analysis**: `_parseTranscript` streams the transcript JSONL line by
+line to extract:
+- The latest assistant `usage` block, summed into a current context token count (input + cache-read + cache-creation tokens) and rendered in thousands via `_formatTokens` with one decimal, dropping a trailing `.0` (e.g. `0.2k`, `1k`, `1.5k`, `149.5k`)
+- Session duration from the first and last valid timestamps (`<1m` when under a minute, otherwise `h:mm`)
 
-**Transcript Analysis**: Parses Claude Code transcript files (JSONL format) to extract:
-- Token usage and context percentage calculations
-- Session duration from first/last timestamps  
-- First meaningful user message for summary generation
+**Directory Mapping**: `_homeProjects` maps path prefixes under `$HOME` to short
+labels (`dev/g/` → `Work`, `dev/n/` → `Own`). Unmapped paths fall back to a
+`~`-abbreviated home path. Directories outside a git work tree still render, just
+without project-name substitution.
 
-**Background Processing**: Launches `claude` CLI processes in background to generate session summaries without blocking the main statusline generation.
+**Git Branch**: Inside a work tree, the current branch (`git branch
+--show-current`) is appended to the directory — separated by a gray dot and
+rendered in green. Detached HEAD yields an empty branch, so the segment is
+omitted.
 
-**Git Integration**: Heavy use of git porcelain commands and GitHub CLI (`gh`) for repository state and PR information.
+**Cost Display**: When the input includes a `cost` object, the line appends total
+USD cost, total duration, and API duration. When the session changed any lines, a
+green/red `+added/-removed` diff stat is appended (omitted when both are zero).
 
-**Color System**: Uses `AnsiColors` enum for consistent terminal formatting with context-aware color choices (e.g., red for high context usage).
+**Color System**: `AnsiColors` enum centralizes ANSI codes. The context token
+count is color-coded by severity (gray < 80k, yellow ≥ 80k, orange ≥ 120k,
+red ≥ 150k).
+
+**Logging**: A root `Logger` at `WARNING` level appends records to
+`cc_status.log` in the current directory. Failures (e.g. malformed transcript
+lines) are logged rather than thrown so the status line still renders.
 
 ## Configuration
 
-The executable name is configured in `pubspec.yaml` as `status`, making it available system-wide when installed via `dart pub global activate`.
+The executable name is configured in `pubspec.yaml` as `status`, making it
+available system-wide when installed via `dart pub global activate`.
 
 ## Dependencies
 
-- Standard Dart libraries only (dart:io, dart:convert, dart:math)
-- External tools: `git`, `gh` (GitHub CLI), `claude` CLI
-- Linting: `package:lints` for static analysis
-- Testing: `package:test` (configured but no tests present)
+- Standard Dart libraries: `dart:io`, `dart:convert`, `dart:math`
+- `package:logging` (^1.2.0) - file logging
+- External tools: `git` (used only for the work-tree check)
+- Linting: `package:lints` (^6.0.0) for static analysis
+- Testing: `package:test` (^1.25.6) configured but no tests present
