@@ -214,16 +214,15 @@ final class StatusGenerator {
     });
   }
 
-  /// Parses transcript file via stream to extract context token count and session duration
-  Future<({int tokens, String? duration})> _parseTranscript(String? transcriptPath) async {
-    if (transcriptPath == null) return (tokens: 0, duration: null);
+  /// Streams the transcript to extract the current context token count from the
+  /// latest assistant message's usage block.
+  Future<int> _parseTranscript(String? transcriptPath) async {
+    if (transcriptPath == null) return 0;
 
     try {
       final file = File(transcriptPath);
-      if (!file.existsSync()) return (tokens: 0, duration: null);
+      if (!file.existsSync()) return 0;
 
-      int? firstTimestamp;
-      int? lastTimestamp;
       Map<String, dynamic>? latestUsage;
       int latestUsageTimestamp = -1;
 
@@ -234,13 +233,7 @@ final class StatusGenerator {
           final json = jsonDecode(line) as Map<String, dynamic>;
           final timestamp = _parseTimestamp(json['timestamp']);
 
-          // Track first/last valid timestamps
-          if (timestamp >= 0) {
-            firstTimestamp ??= timestamp;
-            lastTimestamp = timestamp;
-          }
-
-          // Track latest usage from assistant messages
+          // Track the latest assistant usage block.
           final message = json['message'] as Map<String, dynamic>?;
           if (timestamp > latestUsageTimestamp &&
               message != null &&
@@ -255,25 +248,12 @@ final class StatusGenerator {
         }
       }
 
-      // Extract current context token count from the latest assistant usage
-      int tokens = 0;
-      if (latestUsage != null) {
-        tokens = TokenUsage.fromJson(latestUsage).totalTokens;
-      }
-
-      // Calculate duration
-      String? duration;
-      if (firstTimestamp != null && lastTimestamp != null) {
-        final durationMs = lastTimestamp - firstTimestamp;
-        duration = durationMs < 60000 ? '<1m' : _formatDuration(durationMs);
-      }
-
-      return (tokens: tokens, duration: duration);
+      return latestUsage != null ? TokenUsage.fromJson(latestUsage).totalTokens : 0;
     } catch (e) {
       _logger.warning('Error parsing transcript: $e');
     }
 
-    return (tokens: 0, duration: null);
+    return 0;
   }
 
   /// Builds the model display portion of the status line
@@ -287,7 +267,7 @@ final class StatusGenerator {
       _ => '?',
     };
 
-    final (:tokens, :duration) = await _parseTranscript(input.transcriptPath);
+    final tokens = await _parseTranscript(input.transcriptPath);
     final tokenColor = switch (tokens) {
       >= _tokensCritical => AnsiColors.red,
       >= _tokensHigh => AnsiColors.orange,
@@ -299,15 +279,15 @@ final class StatusGenerator {
     // separator, so no color can bleed across them.
     final parts = <String>[
       _paint(tokenColor, '${_formatTokens(tokens)} $abbrev'),
-      if (duration != null) _paint(AnsiColors.lightGray, duration),
     ];
 
     final cost = input.cost;
     if (cost != null) {
       final costUsd = cost.totalCostUsd.toStringAsFixed(2);
+      final apiDuration = _formatDuration(cost.totalApiDurationMs);
       parts.add('${_paint(AnsiColors.gray, 'Cost:')} ${_paint(AnsiColors.lightGray, '\$$costUsd')}');
       parts.add(_paint(AnsiColors.lightGray, _formatDuration(cost.totalDurationMs)));
-      parts.add(_paint(AnsiColors.lightGray, _formatDuration(cost.totalApiDurationMs)));
+      parts.add('${_paint(AnsiColors.gray, 'api')} ${_paint(AnsiColors.lightGray, apiDuration)}');
 
       // Session diff (lines added/removed), only when there is a change.
       if (cost.totalLinesAdded > 0 || cost.totalLinesRemoved > 0) {

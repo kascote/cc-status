@@ -7,13 +7,13 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 This is a Dart-based Claude Code statusline generator. It reads Claude Code's
 session JSON from stdin and prints a single colorized status line containing the
 current directory and git branch, context token count, model abbreviation,
-session duration, cost, and session id. Output is ANSI-colored for terminal
-display.
+cost (with total and API durations), and session id. Output is ANSI-colored for
+terminal display.
 
 A typical line looks like:
 
 ```
-Own/cc-status.main • 130k Opus • 1:03 • Cost: $0.12 • 0:45 • 0:30 • <session-id>
+Own/cc-status.main • 130k Opus • Cost: $0.12 • 0:45 • api 0:30 • <session-id>
 ```
 
 ## Commands
@@ -40,7 +40,7 @@ Flags:
 **StatusGenerator class (`lib/status.dart`)**: The single engine that does all the
 work. Key responsibilities:
 - Reads JSON from stdin and parses it into a `ClaudeInput` (workspace, model, session id, transcript path, cost)
-- Streams the transcript JSONL file to compute the current context token count and session duration
+- Streams the transcript JSONL file to compute the current context token count
 - Maps the working directory to a friendly display name (see `_homeProjects`) and appends the current git branch
 - Formats the final line with ANSI colors
 - Provides maintenance modes (`--capture-sample`, `--cleanup`)
@@ -63,9 +63,11 @@ stdout.
 ### Key Features
 
 **Transcript Analysis**: `_parseTranscript` streams the transcript JSONL line by
-line to extract:
-- The latest assistant `usage` block, summed into a current context token count (input + cache-read + cache-creation tokens) and rendered in thousands via `_formatTokens` with one decimal, dropping a trailing `.0` (e.g. `0.2k`, `1k`, `1.5k`, `149.5k`)
-- Session duration from the first and last valid timestamps (`<1m` when under a minute, otherwise `h:mm`)
+line to find the latest assistant `usage` block, summed into a current context
+token count (input + cache-read + cache-creation tokens) and rendered in
+thousands via `_formatTokens` with one decimal, dropping a trailing `.0` (e.g.
+`0.2k`, `1k`, `1.5k`, `149.5k`). Session timing comes from the `cost` object
+instead (see below), not from transcript timestamps.
 
 **Directory Mapping**: `_homeProjects` maps path prefixes under `$HOME` to short
 labels (`dev/g/` → `Work`, `dev/n/` → `Own`). Unmapped paths fall back to a
@@ -78,8 +80,9 @@ rendered in green. Detached HEAD yields an empty branch, so the segment is
 omitted.
 
 **Cost Display**: When the input includes a `cost` object, the line appends total
-USD cost, total duration, and API duration. When the session changed any lines, a
-green/red `+added/-removed` diff stat is appended (omitted when both are zero).
+USD cost, the total session duration, and the API duration (labeled `api`). When
+the session changed any lines, a green/red `+added/-removed` diff stat is appended
+(omitted when both are zero).
 
 **Color System**: `AnsiColors` enum centralizes ANSI codes. The context token
 count is color-coded by severity (gray < 80k, yellow ≥ 80k, orange ≥ 120k,
