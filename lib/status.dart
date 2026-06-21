@@ -288,7 +288,8 @@ final class StatusGenerator {
       _ => AnsiColors.gray,
     };
 
-    final durationInfo = duration != null ? ' • ${AnsiColors.lightGray}$duration${AnsiColors.reset}' : '';
+    final durationInfo =
+        duration != null ? ' ${AnsiColors.gray}• ${AnsiColors.lightGray}$duration${AnsiColors.reset}' : '';
 
     // Add cost information if available
     String costInfo = '';
