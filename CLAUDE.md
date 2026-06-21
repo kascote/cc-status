@@ -6,14 +6,14 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 This is a Dart-based Claude Code statusline generator. It reads Claude Code's
 session JSON from stdin and prints a single colorized status line containing the
-current directory and git branch, context token count, model abbreviation,
+current directory and git branch, context token count, model name with version,
 cost (with total and API durations), and session id. Output is ANSI-colored for
 terminal display.
 
 A typical line looks like:
 
 ```
-Own/cc-status.main • 130k Opus • Cost: $0.12 • 0:45 • api 0:30 • <session-id>
+Own/cc-status.main • 130k Opus 4.8 • Cost: $0.12 • 0:45 • api 0:30 • <session-id>
 ```
 
 ## Commands

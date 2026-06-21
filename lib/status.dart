@@ -135,6 +135,22 @@ String _formatTokens(int tokens) {
   return '${trimmed}k';
 }
 
+/// Normalizes a model display name to "Family Version", e.g. "Claude Opus 4.8"
+/// or "Opus 4.8" -> "Opus 4.8", "Sonnet 4" -> "Sonnet 4". The family is detected
+/// by keyword (robust to any prefix) and whatever follows it is kept as the
+/// version. Unrecognized families fall back to the trimmed raw name.
+String _modelLabel(String displayName) {
+  final family = switch (displayName) {
+    final n when n.contains('Opus') => 'Opus',
+    final n when n.contains('Sonnet') => 'Sonnet',
+    final n when n.contains('Haiku') => 'Haiku',
+    _ => null,
+  };
+  if (family == null) return displayName.trim();
+  final version = displayName.substring(displayName.indexOf(family) + family.length).trim();
+  return version.isEmpty ? family : '$family $version';
+}
+
 /// Wraps [text] in [color] and resets afterward, so the color cannot bleed into
 /// later segments of the status line.
 String _paint(AnsiColors color, String text) => '$color$text${AnsiColors.reset}';
@@ -253,12 +269,7 @@ final class StatusGenerator {
   Future<String> _buildModelDisplay(ClaudeInput input) async {
     if (input.modelDisplayName == null) return '';
 
-    final abbrev = switch (input.modelDisplayName!) {
-      final name when name.contains('Opus') => 'Opus',
-      final name when name.contains('Sonnet') => 'Sonnet',
-      final name when name.contains('Haiku') => 'Haiku',
-      _ => '?',
-    };
+    final label = _modelLabel(input.modelDisplayName!);
 
     final parseSw = Stopwatch()..start();
     final tokens = await _parseTranscript(input.transcriptPath);
@@ -273,7 +284,7 @@ final class StatusGenerator {
 
     // Build from self-contained (colored + reset) segments joined by one
     // separator, so no color can bleed across them.
-    final parts = <String>[_paint(tokenColor, '${_formatTokens(tokens)} $abbrev')];
+    final parts = <String>[_paint(tokenColor, '${_formatTokens(tokens)} $label')];
 
     final cost = input.cost;
     if (cost != null) {
