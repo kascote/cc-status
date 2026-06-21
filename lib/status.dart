@@ -12,6 +12,11 @@ final _homeProjects = {
   '${Platform.environment['HOME']}/dev/n/': 'Own',
 };
 
+/// Context-token thresholds (red / orange / yellow) for the status color.
+const _tokensCritical = 150000;
+const _tokensHigh = 120000;
+const _tokensWarn = 80000;
+
 /// ANSI color codes for terminal output
 enum AnsiColors {
   cyan('\x1b[36m'),
@@ -90,24 +95,21 @@ final class Cost {
 final class TokenUsage {
   const TokenUsage({
     this.inputTokens = 0,
-    this.outputTokens = 0,
     this.cacheReadInputTokens = 0,
     this.cacheCreationInputTokens = 0,
   });
 
   factory TokenUsage.fromJson(Map<String, dynamic> json) => TokenUsage(
         inputTokens: json['input_tokens'] as int? ?? 0,
-        outputTokens: json['output_tokens'] as int? ?? 0,
         cacheReadInputTokens: json['cache_read_input_tokens'] as int? ?? 0,
         cacheCreationInputTokens: json['cache_creation_input_tokens'] as int? ?? 0,
       );
 
   final int inputTokens;
-  final int outputTokens;
   final int cacheReadInputTokens;
   final int cacheCreationInputTokens;
 
-  // NOTE: outputTokens are not included in totalTokens because they do not consume context "now".
+  // NOTE: output tokens are intentionally excluded — they do not consume context "now".
   // They will be counted in the next request's inputTokens instead.
   int get totalTokens => inputTokens + cacheReadInputTokens + cacheCreationInputTokens;
 }
@@ -143,25 +145,18 @@ String _formatTokens(int tokens) {
   return '${trimmed}k';
 }
 
-/// Executes a command and returns the trimmed output, or empty string on failure
-Future<String> _exec(String command, {String? workingDirectory}) async {
+/// Runs `git` with [args] in [dir], returning trimmed stdout or empty string on failure.
+Future<String> _git(List<String> args, String dir) async {
   try {
-    final result = await Process.run(
-      'sh',
-      ['-c', command],
-      workingDirectory: workingDirectory,
-      runInShell: false,
-    );
-
+    final result = await Process.run('git', args, workingDirectory: dir);
     return result.exitCode == 0 ? (result.stdout as String).trim() : '';
-  } catch (e) {
+  } catch (_) {
     return '';
   }
 }
 
 /// Parses timestamp from int or ISO string, returns -1 on failure
-// ignore: avoid_annotating_with_dynamic
-int _parseTimestamp(dynamic timestamp) {
+int _parseTimestamp(Object? timestamp) {
   if (timestamp is int) return timestamp;
   if (timestamp is String) {
     return DateTime.tryParse(timestamp)?.millisecondsSinceEpoch ?? -1;
@@ -171,12 +166,12 @@ int _parseTimestamp(dynamic timestamp) {
 
 /// Checks if directory is inside a git work tree
 Future<bool> _isGitRepo(String dir) async {
-  final output = await _exec('git rev-parse --is-inside-work-tree', workingDirectory: dir);
+  final output = await _git(['rev-parse', '--is-inside-work-tree'], dir);
   return output == 'true';
 }
 
 /// Returns the current git branch name, or empty string if unavailable (e.g. detached HEAD)
-Future<String> _getBranch(String dir) async => _exec('git branch --show-current', workingDirectory: dir);
+Future<String> _getBranch(String dir) async => _git(['branch', '--show-current'], dir);
 
 // ═══════════════════════════════════════════════════════════════════════════════
 // StatusGenerator
@@ -287,9 +282,9 @@ final class StatusGenerator {
 
     final (:tokens, :duration) = await _parseTranscript(input.transcriptPath);
     final tokenColor = switch (tokens) {
-      >= 150000 => AnsiColors.red,
-      >= 120000 => AnsiColors.orange,
-      >= 80000 => AnsiColors.yellow,
+      >= _tokensCritical => AnsiColors.red,
+      >= _tokensHigh => AnsiColors.orange,
+      >= _tokensWarn => AnsiColors.yellow,
       _ => AnsiColors.gray,
     };
 
@@ -346,24 +341,35 @@ final class StatusGenerator {
 
     final modelDisplay = await _buildModelDisplay(input);
 
-    // Handle non-directory cases
+    // No workspace directory: just show a home marker.
     final currentDir = input.currentDir;
     if (currentDir == null) {
       return '${AnsiColors.cyan}~${AnsiColors.reset}$modelDisplay';
     }
 
-    // Check if git repository
+    // Outside a git work tree: show the plain (home-abbreviated) path.
     if (!await _isGitRepo(currentDir)) {
       final displayPath = currentDir.replaceFirst(Platform.environment['HOME'] ?? '', '~');
       return '${AnsiColors.cyan}$displayPath${AnsiColors.reset}$modelDisplay';
     }
 
-    // Determine display directory using _homeProjects map
+    final location = await _buildLocation(currentDir, shortMode: shortMode);
+    final sessionIdDisplay =
+        input.sessionId != null ? ' ${AnsiColors.gray}• ${input.sessionId}${AnsiColors.reset}' : '';
+
+    return '$location$modelDisplay$sessionIdDisplay';
+  }
+
+  /// Builds the directory + git-branch portion of the status line for a repo.
+  /// The directory is mapped to a friendly project name where possible, and the
+  /// current branch is appended after a dot. Returns without a trailing space;
+  /// the model/session segments supply their own leading separator.
+  Future<String> _buildLocation(String currentDir, {required bool shortMode}) async {
     String displayDir = '';
     String? matchedPrefix;
     String? projectName;
 
-    // Check if currentDir matches any of the _homeProjects patterns
+    // Map currentDir to a project name if it matches a known prefix.
     for (final entry in _homeProjects.entries) {
       if (currentDir.startsWith(entry.key)) {
         matchedPrefix = entry.key;
@@ -373,26 +379,19 @@ final class StatusGenerator {
     }
 
     if (matchedPrefix != null && projectName != null) {
-      // Replace the matched prefix with the project name
       final relativePath = currentDir.substring(matchedPrefix.length);
       displayDir = shortMode && relativePath.isEmpty ? '' : '$projectName/$relativePath';
     } else {
       displayDir = currentDir.replaceFirst(Platform.environment['HOME'] ?? '', '~');
     }
 
-    // Append the current git branch next to the directory, separated by a dot
+    // Append the current branch next to the directory, separated by a dot.
     final branch = await _getBranch(currentDir);
     final branchSegment =
         branch.isEmpty ? '' : '${displayDir.isEmpty ? '' : '${AnsiColors.gray}.'}${AnsiColors.green}$branch';
 
-    final location = displayDir.isEmpty && branchSegment.isEmpty
-        ? ''
-        : '${AnsiColors.cyan}$displayDir$branchSegment${AnsiColors.reset} ';
-
-    final sessionIdDisplay =
-        input.sessionId != null ? ' ${AnsiColors.gray}• ${input.sessionId}${AnsiColors.reset}' : '';
-
-    return '$location$modelDisplay$sessionIdDisplay';
+    if (displayDir.isEmpty && branchSegment.isEmpty) return '';
+    return '${AnsiColors.cyan}$displayDir$branchSegment${AnsiColors.reset}';
   }
 
   // ═══════════════════════════════════════════════════════════════════════════════
