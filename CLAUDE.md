@@ -7,25 +7,26 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 This is a Dart-based Claude Code statusline generator. It reads Claude Code's
 session JSON from stdin and prints a single colorized status line containing the
 current directory and git branch, context token count, model name with version,
-cost (with total and API durations), and session id. Output is ANSI-colored for
-terminal display.
+and cost (with total and API durations). The session id is hidden by default
+(shown with `--session`). Output is ANSI-colored for terminal display.
 
 A typical line looks like:
 
 ```
-Own/cc-status.main • 130k • Opus 4.8 • Cost: $0.12 • 0:45 • api 0:30 • <session-id>
+Own/cc-status.main • 130k • Opus 4.8 • $0.12 • 0:45 • api 0:30
 ```
 
 ## Commands
 
 ### Development
-- `dart bin/status.dart [--short] [--capture-sample] [--cleanup] [--timing]` - Run the generator (reads JSON from stdin)
+- `dart bin/status.dart [--short] [--session] [--capture-sample] [--cleanup] [--timing]` - Run the generator (reads JSON from stdin)
 - `dart analyze` (or `make lint`) - Run static analysis using the `lints` package
 - `dart format .` (or `make format`) - Format the code
 - `dart test` (or `make test`) - Run tests (no test files currently present)
 
 Flags:
 - `--short` - Omit the directory segment when the working dir is exactly a mapped project root
+- `--session` - Append the session id (hidden by default because it's a long UUID)
 - `--capture-sample` - Write the raw stdin payload to `sample_input.json` (only if it doesn't already exist), for debugging input shapes
 - `--cleanup` - Delete generated artifacts (`cc_status.log`, `sample_input.json`) and exit
 - `--timing` - Append `run`/`parse` timings to the line (total in-function time and transcript parse time), for profiling
@@ -77,17 +78,23 @@ without project-name substitution.
 
 **Git Branch**: Inside a work tree, the current branch (`git branch
 --show-current`) is appended to the directory — separated by a gray dot and
-rendered in green. Detached HEAD yields an empty branch, so the segment is
-omitted.
+rendered in green, truncated with an ellipsis past `_maxBranchLen` (24) chars.
+Detached HEAD yields an empty branch, so the segment is omitted.
 
-**Cost Display**: When the input includes a `cost` object, the line appends total
-USD cost, the total session duration, and the API duration (labeled `api`). When
-the session changed any lines, a green/red `+added/-removed` diff stat is appended
-(omitted when both are zero).
+**Model Name**: `_modelLabel` normalizes the `display_name` to `Family Version`
+(e.g. `Opus 4.8`), dropping any parenthetical suffix like `(1M context)` and any
+`Claude ` prefix. It's rendered gray as its own segment, separate from the
+context-colored token count.
+
+**Cost Display**: When the input includes a `cost` object, the line appends the
+USD cost (no label — the `$` is enough), the total session duration, and the API
+duration (labeled `api`). When the session changed any lines, a green/red
+`+added/-removed` diff stat is appended (omitted when both are zero).
 
 **Color System**: `AnsiColors` enum centralizes ANSI codes. The context token
 count is color-coded by severity (gray < 80k, yellow ≥ 80k, orange ≥ 120k,
-red ≥ 150k).
+red ≥ 150k). NOTE: these thresholds assume a ~200k window, so they over-warn on
+the 1M-context variant.
 
 **Logging**: A root `Logger` at `WARNING` level appends records to
 `cc_status.log` in the current directory. Failures (e.g. malformed transcript

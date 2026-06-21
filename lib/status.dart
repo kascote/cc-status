@@ -17,6 +17,9 @@ const _tokensCritical = 150000;
 const _tokensHigh = 120000;
 const _tokensWarn = 80000;
 
+/// Max displayed branch length before truncating with an ellipsis.
+const _maxBranchLen = 24;
+
 /// ANSI color codes for terminal output
 enum AnsiColors {
   cyan('\x1b[36m'),
@@ -136,18 +139,20 @@ String _formatTokens(int tokens) {
 }
 
 /// Normalizes a model display name to "Family Version", e.g. "Claude Opus 4.8"
-/// or "Opus 4.8" -> "Opus 4.8", "Sonnet 4" -> "Sonnet 4". The family is detected
-/// by keyword (robust to any prefix) and whatever follows it is kept as the
-/// version. Unrecognized families fall back to the trimmed raw name.
+/// or "Opus 4.8 (1M context)" -> "Opus 4.8", "Sonnet 4" -> "Sonnet 4". A
+/// parenthetical suffix is dropped, the family is detected by keyword (robust to
+/// any prefix), and whatever follows it is kept as the version. Unrecognized
+/// families fall back to the trimmed raw name.
 String _modelLabel(String displayName) {
-  final family = switch (displayName) {
+  final name = displayName.split('(').first.trim();
+  final family = switch (name) {
     final n when n.contains('Opus') => 'Opus',
     final n when n.contains('Sonnet') => 'Sonnet',
     final n when n.contains('Haiku') => 'Haiku',
     _ => null,
   };
-  if (family == null) return displayName.trim();
-  final version = displayName.substring(displayName.indexOf(family) + family.length).trim();
+  if (family == null) return name;
+  final version = name.substring(name.indexOf(family) + family.length).trim();
   return version.isEmpty ? family : '$family $version';
 }
 
@@ -290,7 +295,7 @@ final class StatusGenerator {
     if (cost != null) {
       final costUsd = cost.totalCostUsd.toStringAsFixed(2);
       final apiDuration = _formatDuration(cost.totalApiDurationMs);
-      parts.add('${_paint(AnsiColors.gray, 'Cost:')} ${_paint(AnsiColors.lightGray, '\$$costUsd')}');
+      parts.add(_paint(AnsiColors.lightGray, '\$$costUsd'));
       parts.add(_paint(AnsiColors.lightGray, _formatDuration(cost.totalDurationMs)));
       parts.add('${_paint(AnsiColors.gray, 'api')} ${_paint(AnsiColors.lightGray, apiDuration)}');
 
@@ -314,6 +319,7 @@ final class StatusGenerator {
     final captureSample = args.contains('--capture-sample');
     final cleanup = args.contains('--cleanup');
     final timing = args.contains('--timing');
+    final showSession = args.contains('--session');
 
     // Handle cleanup mode
     if (cleanup) {
@@ -349,7 +355,9 @@ final class StatusGenerator {
       line = '${_paint(AnsiColors.cyan, displayPath)}$modelDisplay';
     } else {
       final location = await _buildLocation(currentDir, shortMode: shortMode);
-      final sessionIdDisplay = input.sessionId == null ? '' : '${_sep()}${_paint(AnsiColors.gray, input.sessionId!)}';
+      final sessionIdDisplay = showSession && input.sessionId != null
+          ? '${_sep()}${_paint(AnsiColors.gray, input.sessionId!)}'
+          : '';
       line = '$location$modelDisplay$sessionIdDisplay';
     }
 
@@ -389,11 +397,13 @@ final class StatusGenerator {
       displayDir = currentDir.replaceFirst(Platform.environment['HOME'] ?? '', '~');
     }
 
-    // Self-contained segments: cyan directory, a gray dot, then the green branch.
+    // Self-contained segments: cyan directory, a gray dot, then the green branch
+    // (truncated with an ellipsis when overly long).
     final branch = await _getBranch(currentDir);
+    final shownBranch = branch.length > _maxBranchLen ? '${branch.substring(0, _maxBranchLen - 1)}…' : branch;
     final dirPart = displayDir.isEmpty ? '' : _paint(AnsiColors.cyan, displayDir);
     final dotPart = displayDir.isEmpty || branch.isEmpty ? '' : _paint(AnsiColors.gray, '.');
-    final branchPart = branch.isEmpty ? '' : _paint(AnsiColors.green, branch);
+    final branchPart = branch.isEmpty ? '' : _paint(AnsiColors.green, shownBranch);
 
     return '$dirPart$dotPart$branchPart';
   }
