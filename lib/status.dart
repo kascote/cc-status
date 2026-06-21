@@ -284,7 +284,7 @@ final class StatusGenerator {
 
     // Build from self-contained (colored + reset) segments joined by one
     // separator, so no color can bleed across them.
-    final parts = <String>[_paint(tokenColor, '${_formatTokens(tokens)} $label')];
+    final parts = <String>[_paint(tokenColor, _formatTokens(tokens)), _paint(AnsiColors.gray, label)];
 
     final cost = input.cost;
     if (cost != null) {

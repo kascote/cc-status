@@ -13,7 +13,7 @@ terminal display.
 A typical line looks like:
 
 ```
-Own/cc-status.main • 130k Opus 4.8 • Cost: $0.12 • 0:45 • api 0:30 • <session-id>
+Own/cc-status.main • 130k • Opus 4.8 • Cost: $0.12 • 0:45 • api 0:30 • <session-id>
 ```
 
 ## Commands
